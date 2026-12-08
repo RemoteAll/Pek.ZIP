@@ -36,6 +36,38 @@ pub fn writeFileAtomic(io: std.Io, gpa: std.mem.Allocator, path: []const u8, byt
     };
 }
 
+/// 程序自身所在目录（绝对路径；取不到返回 null，由调用方回退）。
+///
+/// 为什么要有它：`Config/Ip.toml` 与客户端身份（`install.id` / `client.key`）默认放在
+/// 「配置基目录」下；若基目录取**当前工作目录**，同一台机器换个目录启动就会各自生成一套身份
+/// —— 平台「IP 授权」页就会冒出同机多条授权，按 installId 计的配额也被成倍放大
+/// （2026-12-08 线上实测：一台机器 6 条 Pek.ZIP）。
+/// Windows 取 `GetModuleFileNameW`，Linux 读 `/proc/self/exe`；其它平台返回 null。
+pub fn exeDirAlloc(io: std.Io, gpa: std.mem.Allocator) ?[]u8 {
+    const builtin = @import("builtin");
+    var buf: [std.fs.max_path_bytes]u8 = undefined;
+    const exe_path: []const u8 = switch (builtin.os.tag) {
+        .windows => blk: {
+            const Kernel32 = struct {
+                extern "kernel32" fn GetModuleFileNameW(h: ?*anyopaque, lp: [*]u16, n: u32) callconv(.winapi) u32;
+            };
+            var wide: [std.fs.max_path_bytes]u16 = undefined;
+            const n: usize = @intCast(Kernel32.GetModuleFileNameW(null, &wide, @intCast(wide.len)));
+            if (n == 0 or n >= wide.len) return null;
+            const len = std.unicode.utf16LeToUtf8(&buf, wide[0..n]) catch return null;
+            break :blk buf[0..len];
+        },
+        .linux => blk: {
+            const n = std.Io.Dir.readLinkAbsolute(io, "/proc/self/exe", &buf) catch return null;
+            break :blk buf[0..n];
+        },
+        else => return null,
+    };
+    const dir = std.fs.path.dirname(exe_path) orelse return null;
+    if (dir.len == 0) return null;
+    return gpa.dupe(u8, dir) catch null;
+}
+
 test "原子写：覆盖已有内容且不留 .tmp 残留" {
     const gpa = std.testing.allocator;
     var threaded: std.Io.Threaded = .init(gpa, .{});

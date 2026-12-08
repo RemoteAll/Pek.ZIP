@@ -20,7 +20,9 @@
 //! ```
 //!
 //! 解析器只支持「顶层 `Key = value`」这一子集（与模板一一对应，够用且无依赖）；
-//! 相对路径一律按 `base` 解析。
+//! 相对路径一律按 `base` 解析，**`base` 默认是程序所在目录**（以前是当前目录）。
+//! 这一条很关键：客户端身份 `StateDir/install.id` 就落在这里，按 cwd 解析时换个目录启动
+//! 就会生成新身份 —— 平台「IP 授权」页同一台机器多条授权、配额还被成倍放大。
 
 const std = @import("std");
 const fsutil = @import("fsutil.zig");
@@ -44,7 +46,8 @@ pub const TEMPLATE =
     \\DataDir = "data"
     \\# 下载缓存目录（解压后的版本目录 + 缓存标记）
     \\CacheDir = "Data/IpCache"
-    \\# 客户端状态目录（installId / 私钥 / License；授权流程预留）
+    \\# 客户端状态目录（installId / 私钥 / License；相对路径按**程序所在目录**解析）
+    \\# 不要把这里指向临时目录：每换一个目录就是一个新身份，平台会出现重复授权。
     \\StateDir = "Data/IpClient"
     \\# 启动时是否自动注册/申请票据
     \\AutoEnroll = true

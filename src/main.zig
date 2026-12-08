@@ -6,7 +6,11 @@
 //! zpk selfcheck         打印配置、数据集状态与样例查询（排障用）
 //! zpk version           版本信息
 //!
-//! 公共参数：--base <目录>（默认当前目录，配置在 <目录>/Config/Ip.toml）
+//! 公共参数：`--base <目录>`（默认 **程序所在目录**，配置在 `<目录>/Config/Ip.toml`）
+//!
+//! 为什么默认程序目录而不是当前目录：客户端身份（`install.id` / `client.key`）落在
+//! `<基目录>/Data/IpClient`，按 cwd 解析时换个目录启动就会生成新身份 → 平台「IP 授权」页
+//! 同一台机器出现多条授权（配额也按身份算，成倍放大）。
 //! ```
 
 const std = @import("std");
@@ -28,7 +32,17 @@ pub fn main(init: std.process.Init) !void {
 }
 
 fn run(io: std.Io, gpa: std.mem.Allocator, argv: []const [:0]const u8) !u8 {
-    var base: []const u8 = ".";
+    // 默认基目录 = 程序所在目录（取不到才退当前目录）；显式 `--base` 优先。
+    // 这样同一台机器只有一套 `Data/IpClient` 身份，不会因为从不同目录启动而重复注册。
+    var base_owned: ?[]u8 = null;
+    defer if (base_owned) |text| gpa.free(text);
+    var base: []const u8 = blk: {
+        if (pek.fsutil.exeDirAlloc(io, gpa)) |dir| {
+            base_owned = dir;
+            break :blk dir;
+        }
+        break :blk ".";
+    };
     var online = false;
     var force_refresh = false;
     var fast = false;
@@ -299,6 +313,8 @@ fn usage(io: std.Io, reason: []const u8) !u8 {
         \\  zpk csv2db <输入.csv> <输出.dat>   DB-IP CSV → 纯真格式
         \\  zpk selfcheck [--base <目录>]
         \\  zpk version
+        \\
+        \\公共参数：--base <目录>（默认程序所在目录；身份与缓存落在其下 Data/）
         \\
     , .{reason}) catch "zpk: 用法错误\n";
     try stderr(io, text);
